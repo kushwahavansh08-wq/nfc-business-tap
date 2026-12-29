@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!-- Essential Viewport & Charset -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BusinessTap — Smart NFC &amp; QR Review Platform</title>
+
+  <!-- Anti-flash guard: keeps hidden consoles/modals invisible until Tailwind & JS finish loading -->
+  <script>
+    document.documentElement.classList.add('bt-loading');
+    window.__btRevealTimer = setTimeout(function () {
+      document.documentElement.classList.remove('bt-loading');
+    }, 1200);
+  </script>
+
+  <!-- Lightweight Typography: Inter + Lora -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Lora:ital,wght@0,500;1,400;1,500&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Local Pure-JS QR Generator (zero CORS taint for Standee PNG & UPI QR) -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            serif: ['Lora', 'Georgia', 'Times New Roman', 'serif'],
+          },
+          boxShadow: {
+            card: '0 20px 45px -18px rgba(15, 23, 42, 0.16), 0 4px 14px -4px rgba(15, 23, 42, 0.06)',
+            soft: '0 6px 20px -6px rgba(15, 23, 42, 0.10)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Anti-flash (FOUC) fix: hide all .hidden sections immediately before Tailwind CDN loads */
+    .hidden { display: none !important; }
+    html.bt-loading { background-color: #ffffff; }
+    @media (min-width: 640px) {
+      html.bt-loading { background-color: #f4f4f5; }
+    }
+    html.bt-loading body { visibility: hidden; }
+
+    /* Global base styles — lightweight for fast mobile scrolling */
+    html, body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+
+    :root {
+      --bt-accent: #18181b;
+    }
+
+    .bt-accent-bg { background-color: var(--bt-accent); }
+    .bt-accent-border { border-color: var(--bt-accent); }
+    .bt-accent-text { color: var(--bt-accent); }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    #cropCanvas {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: grab;
+    }
+    #cropCanvas:active { cursor: grabbing; }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-up { animation: fadeUp 0.2s ease-out both; }
+
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-modal { animation: modalIn 0.2s ease-out both; }
+
+    input[type="range"].bt-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: #e4e4e7;
+      outline: none;
+    }
+    input[type="range"].bt-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #18181b;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+      cursor: pointer;
+    }
+    input[type="range"].bt-slider::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #18181b;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+      cursor: pointer;
+    }
+  </style>
+</head>
+
+<body class="bg-zinc-100 text-zinc-900 min-h-screen antialiased">
+
+  <!-- Toast Notification Container -->
+  <div id="toastWrap" class="fixed top-4 left-1/2 -translate-x-1/2 z-[120] flex flex-col gap-2 w-[92vw] max-w-sm pointer-events-none"></div>
+
+  <!-- Redirect Splash (non-preview QR/NFC redirect) -->
+  <div id="redirectOverlay" class="hidden fixed inset-0 z-[110] bg-white flex flex-col items-center justify-center p-6 text-center">
+    <div class="w-14 h-14 rounded-2xl bg-zinc-900 text-white flex items-center justify-center shadow-lg mb-4 animate-pulse">
+      <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+      </svg>
+    </div>
+    <h2 id="redirectTitle" class="text-lg font-black text-zinc-900">Opening destination...</h2>
+    <p id="redirectSubtitle" class="text-xs text-zinc-500 mt-1 max-w-xs">Redirecting via BusinessTap Smart NFC link.</p>
+    <div class="mt-6 flex gap-2.5">
+      <button id="redirectGoNowBtn" class="px-5 py-2.5 rounded-xl bg-zinc-900 text-white text-xs font-bold shadow">Open Now</button>
+      <button id="redirectStayBtn" class="px-4 py-2.5 rounded-xl bg-zinc-100 text-zinc-700 text-xs font-bold border border-zinc-200">Stay on Card</button>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       VIEW 1: CUSTOMER SMART NFC / QR CARD
+       ========================================================= -->
+  <div id="visitorView" class="min-h-screen bg-white sm:bg-zinc-100 flex flex-col items-center justify-start px-0 py-0 sm:px-3 sm:py-8">
+
+    <!-- Optional Return Bar when previewing -->
+    <div id="previewBackBar" class="hidden w-full max-w-md sm:mb-3 flex items-center justify-between gap-2 bg-zinc-900 text-white px-3.5 py-2.5 rounded-none sm:rounded-2xl shadow-soft">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+        <span class="text-[11px] font-semibold truncate">Preview Mode • Redirect paused</span>
+      </div>
+      <button id="btnReturnToConsole" class="px-3 py-1.5 rounded-xl bg-white text-zinc-900 text-[11px] font-extrabold shrink-0 hover:bg-zinc-100 active:scale-95 transition">
+        Back to Console
+      </button>
+    </div>
+
+    <!-- Main NFC Business Card (Flush edge-to-edge on mobile) -->
+    <main class="w-full max-w-md bg-white rounded-none sm:rounded-[28px] shadow-none sm:shadow-card overflow-hidden border-0 sm:border sm:border-zinc-200/80 animate-fade-up">
+
+      <!-- Cover Photo / Auto Industry Banner -->
+      <div class="relative w-full aspect-[16/8.6] bg-zinc-900 overflow-hidden">
+        <img id="visCoverImg" src="" alt="Business Cover" class="hidden w-full h-full object-cover" />
+        <div id="visCoverFallback" class="w-full h-full flex items-center justify-center"></div>
+        <div class="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/20 pointer-events-none"></div>
+
+        <!-- Subtle NFC Verified badge (no heavy blur for smooth scroll) -->
+        <div class="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/55 text-white text-[10px] font-bold border border-white/15">
+          <svg class="w-3 h-3 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0" />
+          </svg>
+          <span>Verified Card</span>
+        </div>
+
+        <!-- Quick Share Card button -->
+        <button id="btnVisShareCard" title="Share this Card" class="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/55 text-white flex items-center justify-center border border-white/15 hover:bg-black/70 active:scale-95 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Profile Header -->
+      <div class="px-5 pb-6 text-center relative">
+        <div class="flex justify-center -mt-11 mb-3 relative z-10">
+          <div id="visLogoBox" class="w-20 h-20 rounded-2xl bg-white border-[3px] bt-accent-border shadow-lg flex items-center justify-center overflow-hidden text-2xl font-black bt-accent-text select-none">
+            G
+          </div>
+        </div>
+
+        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 border border-zinc-200/80 mb-2">
+          <span id="visCategoryDot" class="w-1.5 h-1.5 rounded-full bt-accent-bg"></span>
+          <span id="visCategoryPill" class="text-[11px] font-bold text-zinc-700 tracking-wide">Unisex Salon</span>
+        </div>
+
+        <h1 id="visShopName" class="text-xl font-black text-zinc-900 leading-tight tracking-tight">Glow Up Unisex Salon</h1>
+        <p id="visShopArea" class="text-xs font-medium text-zinc-500 mt-1 flex items-center justify-center gap-1">
+          <svg class="w-3.5 h-3.5 text-zinc-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          <span id="visShopAreaText">Baner High Street, Pune</span>
+        </p>
+
+        <!-- Shop Opening Hours / Timing Badge -->
+        <div id="visShopHours" class="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-semibold text-emerald-800">
+          <svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span id="visShopHoursText">Open Daily • 10 AM – 9 PM</span>
+        </div>
+
+        <!-- Dark Black Read Our Story Jump Link -->
+        <div id="visStoryJumpWrap" class="hidden mt-2">
+          <button type="button" id="btnVisJumpStory" class="text-[11.5px] font-black text-black hover:opacity-75 underline underline-offset-4 decoration-black decoration-[1.5px] transition">
+            ↓ <span id="visStoryJumpText">Read Our Story</span>
+          </button>
+        </div>
+
+        <!-- Action Buttons Grid (Original WhatsApp, Instagram, Pay / UPI, Catalogue + 2 Extra Custom) -->
+        <div id="visActionGrid" class="grid grid-cols-2 gap-2.5 mt-5">
+          <!-- WhatsApp -->
+          <button id="btnActWhatsApp" class="flex items-center gap-2.5 px-3 py-3 rounded-2xl bg-zinc-50 border border-zinc-200/90 hover:bg-emerald-50 hover:border-emerald-200 active:scale-[0.98] transition text-left min-h-[54px]">
+            <span class="w-9 h-9 rounded-xl shrink-0 overflow-hidden shadow-sm flex items-center justify-center">
+              <svg viewBox="0 0 48 48" class="w-9 h-9 block" aria-hidden="true">
+                <defs>
+                  <linearGradient id="waOrigGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+                    <stop offset="0%" stop-color="#60F678" />
+                    <stop offset="100%" stop-color="#1EBE57" />
+                  </linearGradient>
+                </defs>
+                <rect width="48" height="48" rx="11" fill="url(#waOrigGrad)" />
+                <path fill="#FFFFFF" d="M24 9.2c-8.1 0-14.7 6.5-14.7 14.5 0 2.6.7 5.1 2 7.3L9.2 38.8l8-2.1c2.1 1.1 4.4 1.7 6.8 1.7 8.1 0 14.7-6.5 14.7-14.5S32.1 9.2 24 9.2zm0 26.6c-2.2 0-4.3-.6-6.2-1.7l-.4-.3-4.7 1.2 1.3-4.6-.3-.5c-1.2-1.9-1.8-4.1-1.8-6.4 0-6.6 5.4-12 12.1-12 6.7 0 12.1 5.4 12.1 12s-5.4 12.3-12.1 12.3z"/>
+                <path fill="#FFFFFF" d="M30.7 26.7c-.4-.2-2.2-1.1-2.5-1.2-.3-.1-.6-.2-.8.2s-.9 1.2-1.1 1.4c-.2.2-.4.3-.8.1-.4-.2-1.6-.6-3-1.8-1.1-1-1.8-2.2-2.1-2.5-.2-.4 0-.6.2-.8.2-.2.4-.4.6-.6.2-.2.2-.4.3-.6.1-.2.1-.5 0-.7-.1-.2-.8-2-1.1-2.7-.3-.7-.6-.6-.8-.6h-.7c-.2 0-.6.1-.9.4-.3.4-1.2 1.2-1.2 2.9s1.3 3.4 1.4 3.6c.2.2 2.5 3.8 6 5.3.8.4 1.5.6 2 .7.8.3 1.6.2 2.2.1.7-.1 2.2-.9 2.5-1.7.3-.9.3-1.6.2-1.8-.1-.2-.3-.3-.7-.4z"/>
+              </svg>
+            </span>
+            <div class="min-w-0">
+              <div id="visLblWhatsApp" class="text-[13px] font-extrabold text-zinc-900 truncate">WhatsApp</div>
+              <div class="text-[10px] font-medium text-zinc-500">Chat now</div>
+            </div>
+          </button>
+
+          <!-- Instagram -->
+          <button id="btnActInstagram" class="flex items-center gap-2.5 px-3 py-3 rounded-2xl bg-zinc-50 border border-zinc-200/90 hover:bg-pink-50 hover:border-pink-200 active:scale-[0.98] transition text-left min-h-[54px]">
+            <span class="w-9 h-9 rounded-xl shrink-0 overflow-hidden shadow-sm flex items-center justify-center">
+              <svg viewBox="0 0 48 48" class="w-9 h-9 block" aria-hidden="true">
+                <defs>
+                  <radialGradient id="igOrigGrad1" cx="30%" cy="107%" r="150%">
+                    <stop offset="0%" stop-color="#FDF497" />
+                    <stop offset="5%" stop-color="#FDF497" />
+                    <stop offset="45%" stop-color="#FD5949" />
+                    <stop offset="60%" stop-color="#D6249F" />
+                    <stop offset="90%" stop-color="#285AEB" />
+                  </radialGradient>
+                </defs>
+                <rect width="48" height="48" rx="11" fill="url(#igOrigGrad1)" />
+                <rect x="10.5" y="10.5" width="27" height="27" rx="8" fill="none" stroke="#FFFFFF" stroke-width="3.2" />
+                <circle cx="24" cy="24" r="6.4" fill="none" stroke="#FFFFFF" stroke-width="3.2" />
+                <circle cx="32.2" cy="15.8" r="2.1" fill="#FFFFFF" />
+              </svg>
+            </span>
+            <div class="min-w-0">
+              <div id="visLblInstagram" class="text-[13px] font-extrabold text-zinc-900 truncate">Instagram</div>
+              <div class="text-[10px] font-medium text-zinc-500">Follow us</div>
+            </div>
+          </button>
+
+          <!-- Pay / UPI -->
+          <button id="btnActUpi" class="flex items-center gap-2.5 px-3 py-3 rounded-2xl bg-zinc-50 border border-zinc-200/90 hover:bg-indigo-50 hover:border-indigo-200 active:scale-[0.98] transition text-left min-h-[54px]">
+            <span class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-700 text-white shrink-0 shadow-sm flex items-center justify-center">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+              </svg>
+            </span>
+            <div class="min-w-0">
+              <div id="visLblUpi" class="text-[13px] font-extrabold text-zinc-900 truncate">Pay / UPI</div>
+              <div class="text-[10px] font-medium text-zinc-500">Scan or Pay</div>
+            </div>
+          </button>
+
+          <!-- Catalogue -->
+          <button id="btnActCatalogue" class="flex items-center gap-2.5 px-3 py-3 rounded-2xl bg-zinc-50 border border-zinc-200/90 hover:bg-amber-50 hover:border-amber-200 active:scale-[0.98] transition text-left min-h-[54px]">
+            <span class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shrink-0 shadow-sm flex items-center justify-center">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+              </svg>
+            </span>
+            <div class="min-w-0">
+              <div id="visLblCatalogue" class="text-[13px] font-extrabold text-zinc-900 truncate">Catalogue</div>
+              <div class="text-[10px] font-medium text-zinc-500">Menu &amp; Rates</div>
+            </div>
+          </button>
+
+          <!-- Extra Custom Action Button 1 (OFF by default) -->
+          <button id="btnActCustom1" class="hidden flex items-center gap-2.5 px-3 py-3 rounded-2xl bg-zinc-50 border border-zinc-200/90 hover:bg-zinc-100 active:scale-[0.98] transition text-left min-h-[54px]">
+            <span id="visIconCustom1" class="w-9 h-9 rounded-xl shrink-0 overflow-hidden shadow-sm flex items-center justify-center bg-white border border-zinc-200/70"></span>
+            <div class="min-w-0">
+              <div id="visLblCustom1" class="text-[13px] font-extrabold text-zinc-900 truncate">Facebook</div>
+              <div id="visSubCustom1" class="text-[10px] font-medium text-zinc-500 truncate">Follow us</div>
+            </div>
+          </button>
+
+          <!-- Extra Custom Action Button 2 (OFF by default) -->
+          <button id="btnActCustom2" class="hidden flex items-center gap-2.5 px-3 py-3 rounded-2xl bg-zinc-50 border border-zinc-200/90 hover:bg-zinc-100 active:scale-[0.98] transition text-left min-h-[54px]">
+            <span id="visIconCustom2" class="w-9 h-9 rounded-xl shrink-0 overflow-hidden shadow-sm flex items-center justify-center bg-white border border-zinc-200/70"></span>
+            <div class="min-w-0">
+              <div id="visLblCustom2" class="text-[13px] font-extrabold text-zinc-900 truncate">YouTube</div>
+              <div id="visSubCustom2" class="text-[10px] font-medium text-zinc-500 truncate">Watch videos</div>
+            </div>
+          </button>
+        </div>
+
+        <!-- 1) CLASSIC GOOGLE EXPERIENCE REVIEW SECTION (Bright Yellow #FACC15 Stars!) -->
+        <section id="visReviewSection" class="mt-5 px-4 py-5 rounded-3xl bg-white border border-zinc-200/80 shadow-[0_2px_14px_rgba(0,0,0,0.04)] text-center">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 border border-zinc-200/70">
+            <svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0">
+              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+            </svg>
+            <span class="text-[10px] font-black uppercase tracking-wider text-zinc-600">Google Experience</span>
+          </div>
+
+          <h2 class="text-[18px] font-black text-zinc-900 tracking-tight mt-3 leading-snug">How was your visit today?</h2>
+          <p class="text-[11px] font-medium text-zinc-500 mt-0.5">Tap a star to share your experience in seconds</p>
+
+          <!-- Clean Bright Yellow Stars (fill="#FACC15" hardcoded so NEVER black!) -->
+          <div class="mt-3 mb-2">
+            <div id="visStarRow" class="flex items-center justify-center gap-2 py-1">
+              <button type="button" data-star="1" class="vis-star-btn w-11 h-11 rounded-xl flex items-center justify-center transition-transform duration-150 active:scale-90 
